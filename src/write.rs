@@ -15,7 +15,7 @@ use crate::types::{
 use crate::write::ffi::S_IFLNK;
 #[cfg(feature = "deflate-zopfli")]
 use core::num::NonZeroU64;
-use crc32fast::Hasher;
+use crc_fast::{CrcAlgorithm, Digest};
 use indexmap::IndexMap;
 use std::borrow::ToOwned;
 use std::default::Default;
@@ -194,11 +194,21 @@ use crate::zipcrypto::ZipCryptoKeys;
 use crate::CompressionMethod::Stored;
 pub use zip_writer::ZipWriter;
 
-#[derive(Default, Debug)]
+#[derive(Debug)]
 struct ZipWriterStats {
-    hasher: Hasher,
+    digest: Digest,
     start: u64,
     bytes_written: u64,
+}
+
+impl Default for ZipWriterStats {
+    fn default() -> Self {
+        Self {
+            digest: Digest::new(CrcAlgorithm::Crc32IsoHdlc),
+            start: 0,
+            bytes_written: 0,
+        }
+    }
 }
 
 mod sealed {
@@ -642,7 +652,7 @@ impl<W: Write + Seek> Write for ZipWriter<W> {
 
 impl ZipWriterStats {
     fn update(&mut self, buf: &[u8]) {
-        self.hasher.update(buf);
+        self.digest.update(buf);
         self.bytes_written += buf.len() as u64;
     }
 }
@@ -914,7 +924,7 @@ impl<W: Write + Seek> ZipWriter<W> {
         if !self.writing_to_file {
             return Err(ZipError::Io(io::Error::other("No file has been started")));
         }
-        self.stats.hasher = Hasher::new_with_initial_len(crc32, length);
+        self.stats.digest = Digest::new_with_init_state(CrcAlgorithm::Crc32IsoHdlc, crc32 as u64);
         self.stats.bytes_written = length;
         Ok(())
     }
@@ -1082,7 +1092,7 @@ impl<W: Write + Seek> ZipWriter<W> {
         debug_assert!(file.data_start.get().is_none());
         file.data_start.get_or_init(|| self.stats.start);
         self.stats.bytes_written = 0;
-        self.stats.hasher = Hasher::new();
+        self.stats.digest = Digest::new(CrcAlgorithm::Crc32IsoHdlc);
         Ok(())
     }
 
@@ -1135,7 +1145,7 @@ impl<W: Write + Seek> ZipWriter<W> {
                 };
             }
             file.crc32 = if crc {
-                self.stats.hasher.clone().finalize()
+                self.stats.digest.finalize() as u32
             } else {
                 0
             };
@@ -1163,7 +1173,7 @@ impl<W: Write + Seek> ZipWriter<W> {
                 self.inner = Storer(MaybeEncrypted::Unencrypted(writer.finish()?));
             }
             Storer(MaybeEncrypted::ZipCrypto(writer)) => {
-                let crc32 = self.stats.hasher.clone().finalize();
+                let crc32 = self.stats.digest.finalize() as u32;
                 self.inner = Storer(MaybeEncrypted::Unencrypted(writer.finish(crc32)?))
             }
             Storer(MaybeEncrypted::Unencrypted(w)) => {

@@ -14,9 +14,7 @@ pub struct UnicodeExtraField {
 impl UnicodeExtraField {
     /// Verifies the checksum and returns the content.
     pub fn unwrap_valid(self, ascii_field: &[u8]) -> ZipResult<Box<[u8]>> {
-        let mut crc32 = crc32fast::Hasher::new();
-        crc32.update(ascii_field);
-        let actual_crc32 = crc32.finalize();
+        let actual_crc32 = crc_fast::crc32_iso_hdlc(ascii_field);
         if self.crc32 != actual_crc32 {
             return Err(invalid!("CRC32 checksum failed on Unicode extra field"));
         }

@@ -3,12 +3,12 @@
 use std::io;
 use std::io::prelude::*;
 
-use crc32fast::Hasher;
+use crc_fast::{CrcAlgorithm, Digest};
 
 /// Reader that validates the CRC32 when it reaches the EOF.
 pub struct Crc32Reader<R> {
     inner: R,
-    hasher: Hasher,
+    digest: Digest,
     check: u32,
     /// Signals if `inner` stores aes encrypted data.
     /// AE-2 encrypted data doesn't use crc and sets the value to 0.
@@ -21,14 +21,14 @@ impl<R> Crc32Reader<R> {
     pub(crate) fn new(inner: R, checksum: u32, ae2_encrypted: bool) -> Crc32Reader<R> {
         Crc32Reader {
             inner,
-            hasher: Hasher::new(),
+            digest: Digest::new(CrcAlgorithm::Crc32IsoHdlc),
             check: checksum,
             enabled: !ae2_encrypted,
         }
     }
 
     fn check_matches(&self) -> bool {
-        self.check == self.hasher.clone().finalize()
+        self.check == self.digest.finalize() as u32
     }
 
     pub fn into_inner(self) -> R {
@@ -49,7 +49,7 @@ impl<R: Read> Read for Crc32Reader<R> {
             if count == 0 && !buf.is_empty() && !self.check_matches() {
                 return Err(invalid_checksum());
             }
-            self.hasher.update(&buf[..count]);
+            self.digest.update(&buf[..count]);
         }
         Ok(count)
     }
@@ -59,7 +59,7 @@ impl<R: Read> Read for Crc32Reader<R> {
         let n = self.inner.read_to_end(buf)?;
 
         if self.enabled {
-            self.hasher.update(&buf[start..]);
+            self.digest.update(&buf[start..]);
             if !self.check_matches() {
                 return Err(invalid_checksum());
             }
@@ -73,7 +73,7 @@ impl<R: Read> Read for Crc32Reader<R> {
         let n = self.inner.read_to_string(buf)?;
 
         if self.enabled {
-            self.hasher.update(&buf.as_bytes()[start..]);
+            self.digest.update(&buf.as_bytes()[start..]);
             if !self.check_matches() {
                 return Err(invalid_checksum());
             }
